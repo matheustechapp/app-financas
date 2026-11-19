@@ -463,6 +463,25 @@ body.dark .mbg{background:rgba(0,0,0,0.8)}
 .patri-hist-delta.up{color:var(--green)}
 .patri-hist-delta.down{color:var(--red)}
 .patri-empty-note{font-size:11px;color:var(--t3);text-align:center;padding:20px 0;line-height:1.6}
+
+/* ── V3.4 — COMPARATIVO POR ATIVO ──────────────────────── */
+.cmp-head{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}
+.cmp-head select{width:100%;background:var(--bg3);border:1.5px solid var(--b);border-radius:var(--rs);padding:8px 10px;font-size:11px;font-weight:600;color:var(--t2);font-family:'Plus Jakarta Sans',sans-serif;outline:none}
+.cmp-modo{display:flex;gap:6px;margin-bottom:12px}
+.cmp-modo .fbtn{flex:1;text-align:center}
+.cmp-row{margin-bottom:14px}
+.cmp-top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:5px}
+.cmp-name{font-size:12px;font-weight:700;color:var(--t)}
+.cmp-delta{font-size:11px;font-weight:800;font-family:'Manrope',sans-serif}
+.cmp-delta.up{color:var(--green)}.cmp-delta.down{color:var(--red)}.cmp-delta.flat{color:var(--t3)}
+.cmp-line{display:flex;align-items:center;gap:8px;margin-bottom:3px}
+.cmp-tag{font-size:9px;color:var(--t3);font-weight:700;width:34px;flex-shrink:0}
+.cmp-v{font-size:10px;font-weight:700;font-family:'Manrope',sans-serif;color:var(--t2);min-width:78px;text-align:right;flex-shrink:0}
+.cmp-rank{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px}
+.cmp-rank-box{background:var(--bg3);border-radius:var(--rs);padding:10px 12px}
+.cmp-rank-l{font-size:9px;letter-spacing:1px;font-weight:700;text-transform:uppercase;color:var(--t3);margin-bottom:4px}
+.cmp-rank-n{font-size:12px;font-weight:700;color:var(--t)}
+.cmp-rank-d{font-size:12px;font-weight:800;font-family:'Manrope',sans-serif;margin-top:2px}
 </style>
 </head>
 <body>
@@ -1869,6 +1888,81 @@ function _patriTotais(p){
   const rv=(p.fii||0)+(p.acoes||0)+(p.etf||0)+(p.intl||0)+(p.stocks||0)+(p.etfIntl||0)+(p.cripto||0);
   return {rf,rv,total:rf+rv};
 }
+
+// ── COMPARATIVO POR ATIVO ──────────────────────────────────
+const PATRI_ATIVOS=[
+  {k:'cdb',l:'CDB',g:'rf'},{k:'lci',l:'LCI/LCA',g:'rf'},{k:'tesouro',l:'Tesouro Direto',g:'rf'},{k:'outrasRf',l:'Outras RF',g:'rf'},
+  {k:'fii',l:'FIIs',g:'rv'},{k:'acoes',l:'Ações',g:'rv'},{k:'etf',l:'ETFs',g:'rv'},{k:'intl',l:'Internacional',g:'rv'},
+  {k:'stocks',l:'Stocks',g:'rv'},{k:'etfIntl',l:'ETFs Internacionais',g:'rv'},{k:'cripto',l:'Criptomoedas',g:'rv'}
+];
+let patriCmpA=null,patriCmpB=null,patriCmpModo='valor';
+function setPatriCmp(w,v){
+  if(w==='A')patriCmpA=v;else if(w==='B')patriCmpB=v;else patriCmpModo=v;
+  renderPatrimonio();
+}
+function renderPatriComparativo(sorted){
+  const byId=id=>sorted.find(p=>p.id===id);
+  const B=byId(patriCmpB)||sorted[0];
+  const A=byId(patriCmpA)||sorted[1]||sorted[0];
+  const tA=_patriTotais(A),tB=_patriTotais(B);
+  const pct=patriCmpModo==='pct';
+  const val=(p,t,k)=>pct?(t.total>0?(p[k]||0)/t.total*100:0):(p[k]||0);
+  const fv=x=>pct?x.toFixed(1).replace('.',',')+'%':fmt(x);
+  const dt=p=>p.data.split('-').reverse().join('/');
+  const dtCurta=p=>{const s=p.data.split('-');return s[2]+'/'+s[1];};
+  const rows=PATRI_ATIVOS.map(a=>({...a,a:val(A,tA,a.k),b:val(B,tB,a.k),ra:A[a.k]||0,rb:B[a.k]||0}))
+    .filter(r=>r.ra>0||r.rb>0);
+  const max=Math.max(1,...rows.flatMap(r=>[r.a,r.b]));
+  const opts=sel=>sorted.map(p=>`<option value="${p.id}"${p.id===sel.id?' selected':''}>${dt(p)}${p.obs?' · '+p.obs:''}</option>`).join('');
+
+  // ranking por variação em R$ (independe do modo de exibição)
+  const vars=rows.map(r=>({l:r.l,d:r.rb-r.ra,p:r.ra>0?(r.rb-r.ra)/r.ra*100:null})).filter(x=>Math.abs(x.d)>0.5);
+  const subiu=[...vars].sort((a,b)=>b.d-a.d)[0];
+  const caiu=[...vars].sort((a,b)=>a.d-b.d)[0];
+  const rankHtml=`<div class="cmp-rank">
+    <div class="cmp-rank-box"><div class="cmp-rank-l">📈 Mais subiu</div>${subiu&&subiu.d>0?`<div class="cmp-rank-n">${subiu.l}</div><div class="cmp-rank-d" style="color:var(--green)">+${fmt(subiu.d)}</div>`:'<div class="cmp-rank-n" style="color:var(--t3)">—</div>'}</div>
+    <div class="cmp-rank-box"><div class="cmp-rank-l">📉 Mais caiu</div>${caiu&&caiu.d<0?`<div class="cmp-rank-n">${caiu.l}</div><div class="cmp-rank-d" style="color:var(--red)">${fmt(caiu.d)}</div>`:'<div class="cmp-rank-n" style="color:var(--t3)">—</div>'}</div>
+  </div>`;
+
+  const barsHtml=rows.map(r=>{
+    const cor=r.g==='rf'?'var(--blue)':'var(--purple)';
+    const d=r.b-r.a;
+    const flat=Math.abs(r.rb-r.ra)<0.5;
+    const cls=flat?'flat':(d>0?'up':'down');
+    let dTxt;
+    if(pct){dTxt=`${d>0?'+':''}${d.toFixed(1).replace('.',',')} p.p.`;}
+    else{
+      const p=r.ra>0?(r.rb-r.ra)/r.ra*100:null;
+      dTxt=`${d>0?'+':''}${fmt(d)}${p!==null?` (${p>0?'+':''}${p.toFixed(1).replace('.',',')}%)`:' (novo)'}`;
+    }
+    return `<div class="cmp-row">
+      <div class="cmp-top"><span class="cmp-name">${r.l}</span><span class="cmp-delta ${cls}">${flat?'sem variação':dTxt}</span></div>
+      <div class="cmp-line"><span class="cmp-tag">${dtCurta(A)}</span><div class="bar-track" style="height:8px"><div class="bar-fill" style="width:${r.a/max*100}%;background:var(--bg5)"></div></div><span class="cmp-v">${fv(r.a)}</span></div>
+      <div class="cmp-line"><span class="cmp-tag" style="color:${cor}">${dtCurta(B)}</span><div class="bar-track" style="height:8px"><div class="bar-fill" style="width:${r.b/max*100}%;background:${cor}"></div></div><span class="cmp-v" style="color:${cor}">${fv(r.b)}</span></div>
+    </div>`;
+  }).join('');
+
+  const dTot=tB.total-tA.total;
+  return `<div class="patri-card">
+    <div class="an-card h4" style="font-size:11px;letter-spacing:1.5px;color:var(--t3);text-transform:uppercase;font-weight:700;margin-bottom:10px">Comparativo por ativo</div>
+    <div class="cmp-head">
+      <select onchange="setPatriCmp('A',this.value)">${opts(A)}</select>
+      <select onchange="setPatriCmp('B',this.value)">${opts(B)}</select>
+    </div>
+    <div class="cmp-modo">
+      <button class="fbtn${!pct?' active':''}" onclick="setPatriCmp('M','valor')">Valor (R$)</button>
+      <button class="fbtn${pct?' active':''}" onclick="setPatriCmp('M','pct')">% da carteira</button>
+    </div>
+    <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:12px;color:var(--t2);font-weight:600">
+      <span>Total: ${fmt(tA.total)} → ${fmt(tB.total)}</span>
+      <span style="color:${dTot>=0?'var(--green)':'var(--red)'};font-weight:800">${dTot>=0?'+':''}${fmt(dTot)}${tA.total>0?` (${(dTot/tA.total*100).toFixed(1).replace('.',',')}%)`:''}</span>
+    </div>
+    ${rankHtml}
+    ${barsHtml||'<div class="patri-empty-note">Sem ativos nesses registros</div>'}
+    <div class="an-sub" style="text-align:center;margin-top:4px">Variação sobre o valor do registro anterior (inclui aportes).</div>
+  </div>`;
+}
+
 function renderPatrimonio(){
   const el=document.getElementById('patriEl');
   if(!el)return;
@@ -1945,6 +2039,7 @@ function renderPatrimonio(){
       </div>
     </div>
   </div>
+  ${sorted.length>1?renderPatriComparativo(sorted):''}
   ${sorted.length>1?`<div class="patri-card"><div class="an-card h4" style="font-size:11px;letter-spacing:1.5px;color:var(--t3);text-transform:uppercase;font-weight:700;margin-bottom:8px">Histórico de registros</div>${histHtml}</div>`:''}`;
 }
 function openPatriModal(editId=null){
