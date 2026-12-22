@@ -932,6 +932,18 @@ body.dark .mbg{background:rgba(0,0,0,0.8)}
       <div class="field"><label>Tesouro Direto</label><input type="number" id="pTesouro" placeholder="0,00" inputmode="decimal"></div>
       <div class="field"><label>Outras RF</label><input type="number" id="pOutrasRf" placeholder="Nubank, Mercado Pago..." inputmode="decimal"></div>
     </div>
+    <details id="pResBox" style="background:var(--gbg);border-radius:var(--rs);padding:8px 12px;margin-top:4px">
+      <summary style="font-size:10px;letter-spacing:1.5px;color:var(--green);text-transform:uppercase;font-weight:700;cursor:pointer">🛟 Reserva de emergência (opcional)</summary>
+      <div style="font-size:11px;color:var(--t2);margin:6px 0 10px;line-height:1.5">Dos valores de Renda Fixa acima, quanto faz parte da reserva de emergência? Esse valor sai do total da carteira e do comparativo.</div>
+      <div class="fr2">
+        <div class="field"><label>do CDB</label><input type="number" id="pResCdb" placeholder="0,00" inputmode="decimal"></div>
+        <div class="field"><label>da LCI / LCA</label><input type="number" id="pResLci" placeholder="0,00" inputmode="decimal"></div>
+      </div>
+      <div class="fr2">
+        <div class="field" style="margin-bottom:0"><label>do Tesouro Direto</label><input type="number" id="pResTesouro" placeholder="0,00" inputmode="decimal"></div>
+        <div class="field" style="margin-bottom:0"><label>de Outras RF</label><input type="number" id="pResOutrasRf" placeholder="0,00" inputmode="decimal"></div>
+      </div>
+    </details>
     <div style="font-size:10px;letter-spacing:1.5px;color:var(--purple);text-transform:uppercase;font-weight:700;margin:14px 0 8px">Renda Variável</div>
     <div class="fr2">
       <div class="field"><label>FIIs</label><input type="number" id="pFii" placeholder="0,00" inputmode="decimal"></div>
@@ -1883,10 +1895,15 @@ async function sbSavePatrimonio(){
       body:JSON.stringify({id:'patrimonio_'+SB_UID,user_id:SB_UID,chave:'patrimonio',dados:patrimonio})});
   }catch(e){}
 }
+const PATRI_RF_KEYS=['cdb','lci','tesouro','outrasRf'];
+// valor do ativo SEM a parte da reserva de emergência
+function _patriVal(p,k){return Math.max(0,(p[k]||0)-((p.res&&p.res[k])||0));}
+// total da reserva de emergência (limitado ao valor de cada ativo)
+function _patriRes(p){return PATRI_RF_KEYS.reduce((s,k)=>s+Math.min(p[k]||0,(p.res&&p.res[k])||0),0);}
 function _patriTotais(p){
-  const rf=(p.cdb||0)+(p.lci||0)+(p.tesouro||0)+(p.outrasRf||0);
+  const rf=PATRI_RF_KEYS.reduce((s,k)=>s+_patriVal(p,k),0);
   const rv=(p.fii||0)+(p.acoes||0)+(p.etf||0)+(p.intl||0)+(p.stocks||0)+(p.etfIntl||0)+(p.cripto||0);
-  return {rf,rv,total:rf+rv};
+  return {rf,rv,total:rf+rv,res:_patriRes(p)};
 }
 
 // ── COMPARATIVO POR ATIVO ──────────────────────────────────
@@ -1906,11 +1923,11 @@ function renderPatriComparativo(sorted){
   const A=byId(patriCmpA)||sorted[1]||sorted[0];
   const tA=_patriTotais(A),tB=_patriTotais(B);
   const pct=patriCmpModo==='pct';
-  const val=(p,t,k)=>pct?(t.total>0?(p[k]||0)/t.total*100:0):(p[k]||0);
+  const val=(p,t,k)=>pct?(t.total>0?_patriVal(p,k)/t.total*100:0):_patriVal(p,k);
   const fv=x=>pct?x.toFixed(1).replace('.',',')+'%':fmt(x);
   const dt=p=>p.data.split('-').reverse().join('/');
   const dtCurta=p=>{const s=p.data.split('-');return s[2]+'/'+s[1];};
-  const rows=PATRI_ATIVOS.map(a=>({...a,a:val(A,tA,a.k),b:val(B,tB,a.k),ra:A[a.k]||0,rb:B[a.k]||0}))
+  const rows=PATRI_ATIVOS.map(a=>({...a,a:val(A,tA,a.k),b:val(B,tB,a.k),ra:_patriVal(A,a.k),rb:_patriVal(B,a.k)}))
     .filter(r=>r.ra>0||r.rb>0);
   const max=Math.max(1,...rows.flatMap(r=>[r.a,r.b]));
   const opts=sel=>sorted.map(p=>`<option value="${p.id}"${p.id===sel.id?' selected':''}>${dt(p)}${p.obs?' · '+p.obs:''}</option>`).join('');
@@ -1984,7 +2001,8 @@ function renderPatrimonio(){
   const pctRV=100-pctRF;
   const distMeta=Math.abs(pctRV-PATRI_META_RV);
 
-  const subRF=[{l:'CDB',v:last.cdb||0},{l:'LCI/LCA',v:last.lci||0},{l:'Tesouro Direto',v:last.tesouro||0},{l:'Outras RF',v:last.outrasRf||0}];
+  const subRF=[{l:'CDB',v:_patriVal(last,'cdb')},{l:'LCI/LCA',v:_patriVal(last,'lci')},{l:'Tesouro Direto',v:_patriVal(last,'tesouro')},{l:'Outras RF',v:_patriVal(last,'outrasRf')}];
+  const resLast=_patriRes(last);
   const subRV=[{l:'FIIs',v:last.fii||0},{l:'Ações',v:last.acoes||0},{l:'ETFs',v:last.etf||0},{l:'Internacional',v:last.intl||0},{l:'Stocks',v:last.stocks||0},{l:'ETFs Internacionais',v:last.etfIntl||0},{l:'Criptomoedas',v:last.cripto||0}];
 
   const histHtml=sorted.map((p,idx)=>{
@@ -2038,6 +2056,7 @@ function renderPatrimonio(){
         ${subRV.map(s=>`<div class="patri-sub-row"><span>${s.l}</span><b>${fmt(s.v)}</b></div>`).join('')}
       </div>
     </div>
+    ${resLast>0?`<div style="display:flex;justify-content:space-between;align-items:center;background:var(--gbg);border-radius:var(--rs);padding:9px 12px;margin-top:12px"><span style="font-size:11px;font-weight:700;color:var(--green)">🛟 Reserva de emergência <span style="font-weight:500;color:var(--t3)">(fora da carteira)</span></span><b style="font-size:12px;font-family:'Manrope',sans-serif;color:var(--green)">${fmt(resLast)}</b></div>`:''}
   </div>
   ${sorted.length>1?renderPatriComparativo(sorted):''}
   ${sorted.length>1?`<div class="patri-card"><div class="an-card h4" style="font-size:11px;letter-spacing:1.5px;color:var(--t3);text-transform:uppercase;font-weight:700;margin-bottom:8px">Histórico de registros</div>${histHtml}</div>`:''}`;
@@ -2060,6 +2079,12 @@ function openPatriModal(editId=null){
   document.getElementById('pEtfIntl').value=base?.etfIntl||'';
   document.getElementById('pCripto').value=base?.cripto||'';
   document.getElementById('pObs').value=editId&&base?(base.obs||''):'';
+  const rs=(base&&base.res)||{};
+  document.getElementById('pResCdb').value=rs.cdb||'';
+  document.getElementById('pResLci').value=rs.lci||'';
+  document.getElementById('pResTesouro').value=rs.tesouro||'';
+  document.getElementById('pResOutrasRf').value=rs.outrasRf||'';
+  document.getElementById('pResBox').open=!!(rs.cdb||rs.lci||rs.tesouro||rs.outrasRf);
   document.getElementById('mbgPatri').classList.add('open');
 }
 function closePatriModal(){document.getElementById('mbgPatri').classList.remove('open');}
@@ -2082,7 +2107,13 @@ function salvarPatrimonio(){
     stocks:parseFloat(document.getElementById('pStocks').value)||0,
     etfIntl:parseFloat(document.getElementById('pEtfIntl').value)||0,
     cripto:parseFloat(document.getElementById('pCripto').value)||0,
-    obs:document.getElementById('pObs').value.trim()
+    obs:document.getElementById('pObs').value.trim(),
+    res:{
+      cdb:parseFloat(document.getElementById('pResCdb').value)||0,
+      lci:parseFloat(document.getElementById('pResLci').value)||0,
+      tesouro:parseFloat(document.getElementById('pResTesouro').value)||0,
+      outrasRf:parseFloat(document.getElementById('pResOutrasRf').value)||0
+    }
   };
   if(editId){patrimonio=patrimonio.map(p=>p.id===editId?reg:p);}
   else{patrimonio.push(reg);}
