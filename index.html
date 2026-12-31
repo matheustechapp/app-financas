@@ -11,7 +11,7 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<title>Gestão de Finanças Pessoais - Matheus</title>
+<title>Gestão de Finanças Pessoais</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -853,6 +853,7 @@ body.locked .bnav,body.locked .fab,body.locked .mbg,body.locked .screen:not(#scr
     </div>
   </div>
   <div class="scroll">
+    <div class="sec"><button class="exp-btn" onclick="document.getElementById('impPdf').click()">📄 Importar fatura C6 (PDF)</button></div>
     <div class="sec" id="cartoesEl"></div>
   </div>
 </div>
@@ -890,6 +891,7 @@ body.locked .bnav,body.locked .fab,body.locked .mbg,body.locked .screen:not(#scr
       </div>
       <div class="sett-sec"><h3>Dados</h3>
         <button class="exp-btn" onclick="syncFromServer()" style="color:var(--green)">↺ Sincronizar agora</button>
+        <button class="exp-btn" onclick="document.getElementById('impPdf').click()">📄 Importar fatura C6 (PDF)</button>
         <button class="exp-btn" onclick="exportCSV()">↓ Exportar CSV</button>
         <button class="exp-btn" onclick="document.getElementById('impInput').click()">↑ Importar CSV ou XLSX</button>
         <input type="file" id="impInput" accept=".csv,.xlsx,.xls" style="display:none" onchange="handleImport(event)">
@@ -1238,6 +1240,178 @@ body.locked .bnav,body.locked .fab,body.locked .mbg,body.locked .screen:not(#scr
   </div>
 </div>
 
+<input type="file" id="impPdf" accept="application/pdf,.pdf" style="display:none" onchange="impArquivo(event)">
+<div class="mbg" id="mbgImp"><div class="modal">
+  <div class="m-title">Revisar fatura C6</div>
+  <div id="impConf" style="font-size:12px;margin-bottom:10px"></div>
+  <div class="field"><label>Mês da fatura</label><select id="impMes"></select></div>
+  <button class="filter-clear" id="impVer" onclick="impSoDuvidas=!impSoDuvidas;impRender()"></button>
+  <div id="impLista"></div>
+  <div class="m-actions" style="position:sticky;bottom:0;background:var(--bg2);padding:8px 0">
+    <button class="btn-c" onclick="document.getElementById('mbgImp').classList.remove('open')">Cancelar</button>
+    <button class="btn-s" id="impOk" onclick="impConfirmar()"></button>
+  </div>
+</div></div>
+<script>
+// ── IMPORTAR FATURA C6 (PDF) ───────────────────────────────
+const IMP_PDFJS='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+const IMP_MES=['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'];
+const IMP_AUTO=[
+ [/COMETA|ASSAI|MERCADINHO|SUPERMERC|ATACAD/,'Mercantil'],
+ [/UBER|PREMMIA|POSTO|ESTACIONAMENTO|PARK E GO/,'Carro - Transporte'],
+ [/DROGASIL|PAGUE ?MENO|FARMA|RD SAUDE|OTOMEDICA|CLINICA|ACADEMIA/,'Saúde'],
+ [/SPOTIFY|YOUTUBE|MELIMAIS|NUVEM|NETFLIX/,'Assinaturas'],
+ [/PIZZA|GRILL|BEER|BURGER|EMPADA/,'Alimentação - Saídas'],
+ [/PAO DE|BOLO/,'Alimentação - Necessidade'],
+ [/EDUCADORA|IPOG|ISAAC/,'Estudos/Capacitação']];
+let impRegras=JSON.parse(localStorage.getItem('fp_imp_regras')||'{}');
+let impItens=[],impInfo={},impSoDuvidas=true;
+const impNum=s=>parseFloat(s.replace(/\./g,'').replace(',','.'));
+const impChave=d=>d.toUpperCase().replace(/\d+/g,'').replace(/[^A-ZÀ-Ú]+/g,' ').trim();
+const impEsc=s=>String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/"/g,'&quot;');
+
+function impParse(linhas){
+  const info={cartoes:[],total:0},itens=[];let cartao=null,m;
+  for(const l of linhas){
+    if(!info.total&&(m=l.match(/Valor da fatura:\s*R\$\s*([\d.,]+)/)))info.total=impNum(m[1]);
+    if(info.fatM==null&&(m=l.match(/Vencimento:\s*\d+ de (\S+)/))){const i=IMP_MES.indexOf(m[1].slice(0,3).toLowerCase());if(i>=0)info.fatM=i;}
+    if(!info.fecha&&(m=l.match(/fechamento desta fatura em (\d\d)\/(\d\d)\/(\d\d)/)))info.fecha={m:+m[2]-1,y:2000+ +m[3]};
+    if((m=l.match(/(C6 .*?)Final (\d{4}) - (.+?)\s+(?:Cartão Virtual\s+)?Subtotal deste cartão R\$\s*([\d.,]+)/))){
+      cartao={final:m[2],nome:m[3].replace(/Cartão Virtual/,'').trim(),sub:impNum(m[4]),adicional:false};info.cartoes.push(cartao);continue;}
+    if(cartao&&(m=l.match(/(?:^|\s)(\d\d) (jan|fev|mar|abr|mai|jun|jul|ago|set|out|nov|dez) (.+?) (-?[\d.]+,\d\d)$/))){
+      let desc=m[3].trim(),n=0,t=0,p=desc.match(/\s*-\s*Parcela (\d+)\/(\d+)$/);
+      if(p){n=+p[1];t=+p[2];desc=desc.slice(0,p.index).trim();}
+      itens.push({dia:+m[1],mes:IMP_MES.indexOf(m[2]),desc,n,t,valor:impNum(m[4]),cartao,
+        credito:/estorno|pagamento fatura|cr[eé]dito na fatura/i.test(desc)});
+    }
+  }
+  const titular=info.cartoes[0]?.nome.split(' ')[0];
+  info.cartoes.forEach(c=>c.adicional=!c.nome.startsWith(titular));
+  if(info.fecha){if(info.fatM==null)info.fatM=(info.fecha.m)%12;info.fatY=info.fecha.y+(info.fatM<info.fecha.m?1:0);}
+  return{info,itens};
+}
+
+async function impLinhas(file){
+  if(!window.pdfjsLib){await new Promise((ok,no)=>{const s=document.createElement('script');s.src=IMP_PDFJS+'pdf.min.js';s.onload=ok;s.onerror=no;document.head.appendChild(s);});
+    pdfjsLib.GlobalWorkerOptions.workerSrc=IMP_PDFJS+'pdf.worker.min.js';}
+  const pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer(),isEvalSupported:false}).promise;
+  const out=[];
+  for(let p=1;p<=pdf.numPages;p++)out.push(...impAgrupa((await(await pdf.getPage(p)).getTextContent()).items));
+  return out;
+}
+function impAgrupa(items){
+  const rows=[];
+  items.filter(i=>i.str.trim()).forEach(i=>{const y=i.transform[5];let r=rows.find(r=>Math.abs(r.y-y)<3);if(!r)rows.push(r={y,c:[]});r.c.push(i);});
+  return rows.sort((a,b)=>b.y-a.y).map(r=>r.c.sort((a,b)=>a.transform[4]-b.transform[4]).map(i=>i.str).join(' ').replace(/\s+/g,' ').trim());
+}
+
+async function impArquivo(ev){
+  const file=ev.target.files[0];ev.target.value='';if(!file||!isLogged())return;
+  showToast('Lendo fatura...');
+  try{
+    const{info,itens}=impParse(await impLinhas(file));
+    if(!itens.length||info.fatM==null){showToast('Não reconheci uma fatura C6 neste PDF');return;}
+    impInfo=info;impItens=itens;impClassifica();impSoDuvidas=impItens.some(i=>i.aviso);
+    document.getElementById('impMes').innerHTML=mesOpts(info.fatM,info.fatY);
+    impRender();document.getElementById('mbgImp').classList.add('open');
+  }catch(e){console.error(e);showToast('Erro ao ler o PDF');}
+}
+
+// lançamento ou série que já cobre este item
+function impJaExiste(it,usados){
+  const{fatM,fatY}=impInfo,igual=v=>Math.abs(v-it.valor)<0.06;
+  const d=data.find(x=>!usados.has(x.id)&&x.pgto==='C6'&&x.fatM===fatM&&x.fatY===fatY&&x.tipo==='saida'&&igual(x.valor));
+  if(d){usados.add(d.id);return{dup:true};}
+  const r=recs.find(r=>{
+    if(usados.has(r.id)||r.tpl.pgto!=='C6'||!igual(r.tpl.valor))return false;
+    const a=(fatY-r.iniY)*12+fatM-r.iniM+1,t=r.fimM==null?0:(r.fimY-r.iniY)*12+r.fimM-r.iniM+1;
+    return a>=1&&(!t||a<=t)&&(it.t?a===it.n&&t===it.t:impChave(r.tpl.desc)===impChave(it.desc));
+  });
+  if(r){usados.add(r.id);return{rec:r};}
+  return{};
+}
+
+function impClassifica(){
+  const usados=new Set();
+  impItens.forEach(it=>{
+    const regra=impRegras[impChave(it.desc)]||{};
+    it.nome=regra.nome||it.desc;
+    it.cat=regra.cat||(IMP_AUTO.find(([re])=>re.test(it.desc.toUpperCase()))||[])[1]||'';
+    it.pessoa=regra.pessoa||'';
+    const ja=it.credito?{}:impJaExiste(it,usados);
+    it.recId=ja.rec?.id||null;
+    if(ja.rec){it.cat=it.cat||ja.rec.tpl.cat;it.pessoa=it.pessoa||ja.rec.tpl.pessoaId||'';}
+    it.on=!it.credito&&!ja.dup;
+    it.aviso=it.credito?'Pagamento/estorno: fica de fora':ja.dup?'Parece já lançado (mesmo valor nesta fatura)':!it.cat?'Sem categoria':'';
+  });
+  // cobrança estornada na mesma fatura: as duas ficam de fora
+  impItens.filter(i=>/estorno/i.test(i.desc)).forEach(e=>{
+    const c=impItens.find(i=>!i.credito&&i.on&&i.valor===e.valor&&i.cartao===e.cartao&&/anuidade|tarifa/i.test(i.desc));
+    if(c){c.on=false;c.aviso='Estornado nesta fatura';}
+  });
+}
+
+function impRender(){
+  const pessoas=grupos.flatMap(g=>g.pessoas);
+  const opt=(v,l,sel)=>`<option value="${impEsc(v)}"${v===sel?' selected':''}>${impEsc(l)}</option>`;
+  // confere a leitura com os subtotais impressos na fatura
+  const erros=impInfo.cartoes.filter(c=>Math.abs(impItens.filter(i=>i.cartao===c&&!/pagamento/i.test(i.desc)).reduce((a,i)=>a+(/estorno/i.test(i.desc)?-i.valor:i.valor),0)-c.sub)>0.01);
+  const duv=impItens.filter(i=>i.aviso).length;
+  document.getElementById('impConf').innerHTML=(erros.length?`<b style="color:var(--red)">⚠️ Soma não bate no(s) cartão(ões) final ${erros.map(c=>c.final).join(', ')}. Confira antes de importar.</b>`:`<b style="color:var(--green)">✓ Soma de cada cartão confere com a fatura</b>`)+`<br>${impItens.length} linhas · ${duv} para revisar`;
+  document.getElementById('impVer').textContent=impSoDuvidas?'Ver todos':`Ver só dúvidas (${duv})`;
+  document.getElementById('impLista').innerHTML=impItens.map((it,k)=>{
+    if(impSoDuvidas&&!it.aviso)return'';
+    return`<div style="padding:10px 0;border-bottom:1px solid var(--b)">
+      <div style="display:flex;gap:8px;align-items:center">
+        <input type="checkbox" ${it.on?'checked':''} onchange="impSet(${k},'on',this.checked)">
+        <input value="${impEsc(it.nome)}" onchange="impSet(${k},'nome',this.value)" style="flex:1;min-width:0;border:none;background:none;color:var(--t);font-weight:700">
+        <b>${fmt(it.valor)}</b></div>
+      <div style="font-size:11px;color:var(--t3);margin:3px 0 6px">${String(it.dia).padStart(2,'0')}/${IMP_MES[it.mes]} · final ${it.cartao.final}${it.cartao.adicional?' (adicional)':''}${it.t?` · parcela ${it.n}/${it.t}`:''}${it.recId?' · vinculado a série existente':''}${it.aviso&&!(it.cat&&it.aviso==='Sem categoria')?` · <span style="color:var(--amber)">${it.aviso}</span>`:''}</div>
+      <div class="fr2">
+        <select onchange="impSet(${k},'cat',this.value)">${opt('','— categoria —',it.cat)}${CS.map(c=>opt(c,c,it.cat)).join('')}</select>
+        <select onchange="impSet(${k},'pessoa',this.value)">${opt('','Meu gasto',it.pessoa)}${pessoas.map(p=>opt(p.id,p.nome,it.pessoa)).join('')}</select>
+      </div></div>`;}).join('')||'<div class="empty">Nenhuma dúvida. Toque em “Ver todos” para conferir.</div>';
+  const sel=impItens.filter(i=>i.on);
+  document.getElementById('impOk').textContent=`Importar ${sel.length} · ${fmt(sel.reduce((a,i)=>a+i.valor,0))}`;
+}
+function impSet(k,campo,v){
+  const it=impItens[k];it[campo]=v;
+  // categoria/pessoa/nome valem para o mesmo estabelecimento 
+  if(campo!=='on')impItens.forEach(o=>{if(impChave(o.desc)===impChave(it.desc))o[campo]=v;});
+  impRender();
+}
+
+function impConfirmar(){
+  const sel=impItens.filter(i=>i.on);
+  if(!sel.length){showToast('Nada selecionado');return;}
+  const falta=sel.filter(i=>!i.cat).length;
+  if(falta){impSoDuvidas=true;impRender();showToast(`Escolha a categoria de ${falta} item(ns)`);return;}
+  const[fatM,fatY]=document.getElementById('impMes').value.split('-').map(Number);
+  const mais=k=>{const x=fatY*12+fatM+k;return{m:x%12,y:Math.floor(x/12)};};
+  const base=Date.now();
+  const novos=sel.map((it,k)=>{
+    const lanY=it.mes>impInfo.fecha.m?impInfo.fecha.y-1:impInfo.fecha.y;
+    const item={id:base+'_'+k,tipo:'saida',desc:it.nome.trim()||it.desc,det:'',valor:it.valor,
+      dataLanc:`${lanY}-${String(it.mes+1).padStart(2,'0')}-${String(it.dia).padStart(2,'0')}`,lanM:it.mes,lanY,fatM,fatY,
+      cat:it.cat,pgto:'C6',resp:it.cartao.adicional?'Adicional':'Crédito',pessoaId:it.pessoa||null,recId:it.recId};
+    if(it.t>1&&!item.recId){
+      const ini=mais(1-it.n),fim=mais(it.t-it.n);
+      // genFrom: não recriar parcelas anteriores à primeira fatura importada
+      const rec={id:'r'+base+'_'+k,iniM:ini.m,iniY:ini.y,fimM:fim.m,fimY:fim.y,genFrom:fatY*12+fatM,tpl:{...item,recId:'_'}};
+      recs.push(rec);item.recId=rec.id;sbSaveRec(rec);
+    }
+    impRegras[impChave(it.desc)]={nome:item.desc,cat:it.cat,pessoa:it.pessoa};
+    return item;
+  });
+  data.push(...novos);
+  localStorage.setItem('fluxo_recs3',JSON.stringify(recs));
+  localStorage.setItem('fp_imp_regras',JSON.stringify(impRegras));
+  sbFetch(sbUrl('fp_configs'),{method:'POST',headers:{...sbH(),'Prefer':'resolution=merge-duplicates'},body:JSON.stringify({id:'imp_regras_'+SB_UID,user_id:SB_UID,chave:'import_regras',dados:impRegras})}).catch(()=>{});
+  save();sbBatchUpsert(novos);
+  document.getElementById('mbgImp').classList.remove('open');
+  curM=fatM;curY=fatY;applyRecs();goTo('cartoes');
+}
+</script>
 <script>
 // ── CONSTANTS ──────────────────────────────────────────────
 const MS=['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
@@ -2354,7 +2528,7 @@ function applyRecs(){
   recs.forEach(r=>{
     const ok=(curY>r.iniY||(curY===r.iniY&&curM>=r.iniM));
     const okFim=r.fimM==null||(curY<r.fimY||(curY===r.fimY&&curM<=r.fimM));
-    if(!ok||!okFim)return;
+    if(!ok||!okFim||(r.genFrom&&curY*12+curM<r.genFrom))return;
     if(!data.find(d=>d.recId===r.id&&d.fatM===curM&&d.fatY===curY)){
       data.push({...r.tpl,id:Date.now()+'_'+Math.random(),recId:r.id,fatM:curM,fatY:curY,lanM:curM,lanY:curY,dataLanc:`${curY}-${String(curM+1).padStart(2,'0')}-01`});
       ch=true;
@@ -3834,6 +4008,8 @@ async function syncFromServer(){
         const rows=await rg.json();
         const ap=rows.find(r=>r.chave==='aportes');
         if(ap&&ap.dados){aportes=ap.dados;localStorage.setItem('fp_aportes',JSON.stringify(aportes));}
+        const ir=rows.find(r=>r.chave==='import_regras');
+        if(ir&&ir.dados){impRegras=ir.dados;localStorage.setItem('fp_imp_regras',JSON.stringify(impRegras));}
         const pg=rows.find(r=>r.chave==='pgtos_pessoas');
         if(pg&&pg.dados){pgtos_pessoas=pg.dados;localStorage.setItem('fp_pgtos_pessoas',JSON.stringify(pgtos_pessoas));}
         const pt=rows.find(r=>r.chave==='patrimonio');
